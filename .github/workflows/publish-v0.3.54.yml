@@ -1,0 +1,18 @@
+name: Publish v0.3.54
+on:
+  push:
+    branches: [publish-v0.3.54]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'gwmpvv5948-dot/Heizungsmanager'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST repos/gwmpvv5948-dot/Heizungsmanager/releases --input - <<'JSON'
+          {"tag_name":"v0.3.54","target_commitish":"a96a534c331c5c9b0bf90fc4912c228fb517fde9","name":"Heizungsmanager v0.3.54 – Niedrigere Zählerstände korrigieren","body":"- „Ablesen“ akzeptiert niedrigere Zählerstände als Korrektur. Die Schätzung beginnt beim neuen Wert. Das korrigierte Intervall fließt weder als negativer Verbrauch noch in den Schätzvergleich oder das Lernen ein. Tageshistorie und Jahresstartwert bleiben erhalten.","draft":false,"prerelease":false,"make_latest":"true"}
+          JSON
