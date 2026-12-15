@@ -24,6 +24,14 @@ export function radiatorAction(state) {
   const action=attribute(state,'hvac_action');
   return ['idle','off','heating'].includes(action)?action:null;
 }
+function deviceTemperatures(device) {
+  if(!available(device) || device.attributes?.restored) return [];
+  const {min_temp:min,max_temp:max,target_temp_step:step=0.5,supported_features:features}=device.attributes??{};
+  if(Number.isInteger(features) && !(features & 1)) return [];
+  if(![min,max,step].every(Number.isFinite)||step<=0||max<min||(max-min)/step>500) return [];
+  return Array.from({length:Math.floor((max-min)/step+1e-8)+1},
+    (_,i)=>Number((min+i*step).toFixed(3)));
+}
 export function equipmentStatus(states, config) {
   const tiles=[];
   if(config.radiators) {
@@ -53,7 +61,7 @@ export function equipmentStatus(states, config) {
     const fanModes=available(device) && Array.isArray(device.attributes?.fan_modes)?[...new Set(device.attributes.fan_modes.filter(value=>typeof value==='string' && value))]:[];
     const swing=attribute(device,'swing_mode') ?? (available(device)?attribute(controller,'swing_mode'):null);
     const swingModes=available(device) && Array.isArray(device.attributes?.swing_modes)?[...new Set(device.attributes.swing_modes.filter(value=>typeof value==='string' && value))]:[];
-    tiles.push({kind:'heat_pump',id,swingModes,swingValue:swing,swing:swingLabel(swing),fanEntity:id,fanModes,fanValue:fan,watts:powerWatts(states[config.power_sensor]),name:'Midea · Klimaanlage',...status(device),controllerMode:available(controller)?modeLabel(controller.state):'Nicht verfügbar',fan:modeLabel(fan)});
+    tiles.push({kind:'heat_pump',id,temperatures:deviceTemperatures(device),swingModes,swingValue:swing,swing:swingLabel(swing),fanEntity:id,fanModes,fanValue:fan,watts:powerWatts(states[config.power_sensor]),name:'Midea · Klimaanlage',...status(device),controllerMode:available(controller)?modeLabel(controller.state):'Nicht verfügbar',fan:modeLabel(fan)});
   }
   const wall=states[wallHeaterSwitch];
   if((config.room_id??'wohnzimmer')==='wohnzimmer'&&wall){

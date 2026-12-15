@@ -1,3 +1,7 @@
+## 0.3.55
+
+- Unter „Klima · Geräteinstellungen“ lässt sich die Solltemperatur direkt am Klimagerät einstellen. Die Auswahl wird sofort übertragen. Raumziel, Zeitplan und Betriebsmodus bleiben unverändert. Eine aktive Automatik kann den Sollwert später wieder ändern.
+
 ## 0.3.54
 
 - „Ablesen“ akzeptiert niedrigere Zählerstände als Korrektur. Die Schätzung beginnt beim neuen Wert. Das korrigierte Intervall fließt weder als negativer Verbrauch noch in den Schätzvergleich oder das Lernen ein. Tageshistorie und Jahresstartwert bleiben erhalten.

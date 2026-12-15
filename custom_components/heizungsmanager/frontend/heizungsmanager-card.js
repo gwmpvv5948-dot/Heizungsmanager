@@ -1,6 +1,6 @@
-import {roomView,deviceControls,roomCSS} from './room-view.js?v=0.3.53';
+import {roomView,deviceControls,roomCSS} from './room-view.js?v=0.3.55';
 import {consumptionRows,dayStart} from './consumption.js?v=0.3.29';
-import {equipmentStatus,modeLabel,swingLabel} from './equipment.js?v=0.3.53';
+import {equipmentStatus,modeLabel,swingLabel} from './equipment.js?v=0.3.55';
 /* Local Lovelace card. No CDN, remote fonts or remote scripts. */
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const clock = value => new Date(value).toLocaleTimeString('de-DE', {hour:'2-digit',minute:'2-digit'});
@@ -54,18 +54,27 @@ class HeizungsmanagerCard extends HTMLElement {
       this.shadowRoot.querySelector('#quick-duration').value=this.quickDuration;
       this.shadowRoot.querySelectorAll('[data-duration]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
     });
-    this.shadowRoot.querySelectorAll('select[data-fan-mode],select[data-swing-mode]').forEach(select=>{
+    const controls='select[data-device-temperature],select[data-fan-mode],select[data-swing-mode]';
+    this.shadowRoot.querySelectorAll(controls).forEach(select=>{
       select.addEventListener('blur',()=>{if(!this._equipmentPending)this.render();});
       select.addEventListener('change',async()=>{
         if(this._equipmentPending) {this.render();return;}
-        const kind=select.hasAttribute('data-swing-mode')?'swing':'fan';
-        const id=kind==='swing'?select.dataset.swingMode:select.dataset.fanMode,mode=select.value;
-        const device=equipmentStatus(this._hass.states,this._hass.states[this.config.entity]?.attributes.config || {}).find(item=>item.id===id && item.kind==='heat_pump');
-        if(!device?.available || !device[kind+'Modes'].includes(mode)) {this.render();return;}
-        const label=kind==='swing'?'Oszillationsart':'Lüftermodus';
-        this._equipmentPending=id;this.shadowRoot.querySelectorAll('select[data-fan-mode],select[data-swing-mode]').forEach(control=>{control.disabled=true;});this._equipmentMessages??={};this._equipmentMessages[id]=label+' wird angefordert …';
+        const temperature=select.hasAttribute('data-device-temperature');
+        const swing=select.hasAttribute('data-swing-mode');
+        const id=select.dataset.deviceTemperature??select.dataset.swingMode??select.dataset.fanMode;
+        const device=equipmentStatus(this._hass.states,this._hass.states[this.config.entity]?.attributes.config || {})
+          .find(item=>item.id===id && item.kind==='heat_pump');
+        const field=temperature?'temperature':swing?'swing_mode':'fan_mode';
+        const value=temperature?Number(select.value):select.value;
+        const choices=temperature?device?.temperatures:swing?device?.swingModes:device?.fanModes;
+        if(!device?.available || !select.value || !choices?.includes(value)) {this.render();return;}
+        const label=temperature?'Geräte-Soll '+degree(value,3):swing?'Oszillationsart':'Lüftermodus';
+        this._equipmentPending=id;
+        this._equipmentMessages??={};
+        this._equipmentMessages[id]=label+' wird angefordert …';
+        this.render();
         try {
-          await this._hass.callService('climate',kind==='swing'?'set_swing_mode':'set_fan_mode',{entity_id:device.id,[kind+'_mode']:mode});
+          await this._hass.callService('climate','set_'+field,{entity_id:device.id,[field]:value});
           this._equipmentMessages[id]=label+' angefordert.';
         } catch(error) {this._equipmentMessages[id]=label+' konnte nicht gesetzt werden: '+(error.message || String(error));}
         finally {this._equipmentPending=null;this.render();}
