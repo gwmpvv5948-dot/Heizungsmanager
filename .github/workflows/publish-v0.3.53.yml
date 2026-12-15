@@ -1,0 +1,18 @@
+name: Publish v0.3.53
+on:
+  push:
+    branches: [publish-v0.3.53]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'gwmpvv5948-dot/Heizungsmanager'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST repos/gwmpvv5948-dot/Heizungsmanager/releases --input - <<'JSON'
+          {"tag_name":"v0.3.53","target_commitish":"4d415719944782a83222bccbccca6053ff29aaca","name":"Heizungsmanager v0.3.53 – Heizstatus und Ventilvorgaben","body":"- Heizkörperstatus, Filter, Raumanzahl, aktuelle VTherm-Leistungsschätzung und Lernmodell beachten Leerlauf und Aus vor der Ventilvorgabe. Tageszähler bleiben unverändert.\n- Ventilvorgaben für Heizen und Leerlauf sowie ältere Geräte mit Schließgrad werden dynamisch erkannt. Die Angaben sind keine gemessenen Öffnungen.","draft":false,"prerelease":false,"make_latest":"true"}
+          JSON
