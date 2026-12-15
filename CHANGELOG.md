@@ -1,3 +1,7 @@
+## 0.3.54
+
+- „Ablesen“ akzeptiert niedrigere Zählerstände als Korrektur. Die Schätzung beginnt beim neuen Wert. Das korrigierte Intervall fließt weder als negativer Verbrauch noch in den Schätzvergleich oder das Lernen ein. Tageshistorie und Jahresstartwert bleiben erhalten.
+
 ## 0.3.53
 
 - Heizkörperstatus, Filter, Raumanzahl, aktuelle VTherm-Leistungsschätzung und Lernmodell beachten Leerlauf und Aus vor der Ventilvorgabe. Tageszähler bleiben unverändert.

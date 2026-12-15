@@ -1,4 +1,4 @@
-# Heizungsmanager · 0.3.53
+# Heizungsmanager · 0.3.54
 
 Lokale Home-Assistant-Custom-Integration mit vier Heizphasen je Raum. Quellcode: [gwmpvv5948-dot/Heizungsmanager](https://github.com/gwmpvv5948-dot/Heizungsmanager). [Versionsübersicht](CHANGELOG.md).
 

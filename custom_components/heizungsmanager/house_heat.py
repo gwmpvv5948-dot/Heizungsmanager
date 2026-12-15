@@ -83,18 +83,17 @@ class HouseHeat:
         async with self.lock:
             previous = self.status()
             base = previous['base_kwh']
-            if base is not None and value < base:
-                raise ValueError('Die Ablesung liegt unter dem bisherigen Startwert')
-            measured = value - base if base is not None else 0
+            # A lower reading corrects the baseline, not the interval consumption.
+            measured = value - base if base is not None and value >= base else None
             stamp = datetime.now(timezone.utc).timestamp()
             daily_extra = self.data.get('daily_extra_kwh')
-            if previous['configured'] and not previous['incomplete']:
+            if measured is not None and previous['configured'] and not previous['incomplete']:
                 days = (stamp - previous['start']) / 86400
                 if days >= 1:
                     observed_extra = max(0, measured - previous['radiator_kwh']) / days
                     daily_extra = observed_extra if daily_extra is None else .7 * daily_extra + .3 * observed_extra
             comparison = None
-            if measured > 0 and previous['configured'] and not previous['incomplete']:
+            if measured is not None and measured > 0 and previous['configured'] and not previous['incomplete']:
                 comparison = 100 * (previous['added_kwh'] / measured - 1)
             reading = {
                 'base_kwh': value, 'start': stamp, 'daily_extra_kwh': daily_extra,

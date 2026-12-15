@@ -85,6 +85,34 @@ class HouseReadingTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(result['daily_extra_kwh'], .5, places=5)
         self.assertAlmostEqual(result['total_kwh'], 110)
         self.assertAlmostEqual(result['added_kwh'], 0)
-        with self.assertRaises(ValueError):
-            await meter.record_reading(109)
-        self.assertEqual(meter.status()['base_kwh'], 110)
+
+    async def test_lower_reading_rebases_without_learning_from_correction(self):
+        from unittest.mock import AsyncMock
+        meter = HouseHeat(N(data={}))
+        meter.store.async_save = AsyncMock()
+        meter.async_refresh = AsyncMock()
+        history = {'2026-01-02': {'kwh': 8, 'partial': False, 'seconds': 86400}}
+        start = datetime.now(timezone.utc).timestamp() - 2 * 86400
+        meter.data = {'base_kwh': 35370.02, 'start': start, 'daily_extra_kwh': 2,
+                      'rooms': {'room': {'added': 23.1}}, 'daily_usage': history,
+                      'year_baseline': {'year': 2026, 'kwh': 31000}}
+        result = await meter.record_reading(35322.33)
+        self.assertEqual(meter.store.async_save.await_args.args[0]['base_kwh'], 35322.33)
+        self.assertGreater(result['start'], start)
+        self.assertAlmostEqual(result['total_kwh'], 35322.33, places=3)
+        self.assertEqual(result['radiator_kwh'], 0)
+        self.assertEqual(result['daily_extra_kwh'], 2)
+        self.assertIsNone(result['comparison_percent'])
+        self.assertEqual(meter.data['daily_usage'], history)
+        self.assertEqual(meter.data['year_baseline']['kwh'], 31000)
+        meter.data['rooms'] = {'room': {'added': 1}}
+        self.assertAlmostEqual(meter.status()['total_kwh'], 35323.33, places=3)
+
+    async def test_invalid_readings_are_rejected_before_refresh(self):
+        from unittest.mock import AsyncMock
+        meter = HouseHeat(N(data={}))
+        meter.async_refresh = AsyncMock()
+        for value in (-1, float('nan'), float('inf'), 1_000_000_001):
+            with self.assertRaises(ValueError):
+                await meter.record_reading(value)
+        meter.async_refresh.assert_not_awaited()
