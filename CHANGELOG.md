@@ -1,3 +1,8 @@
+## 0.3.53
+
+- Heizkörperstatus, Filter, Raumanzahl, aktuelle VTherm-Leistungsschätzung und Lernmodell beachten Leerlauf und Aus vor der Ventilvorgabe. Tageszähler bleiben unverändert.
+- Ventilvorgaben für Heizen und Leerlauf sowie ältere Geräte mit Schließgrad werden dynamisch erkannt. Die Angaben sind keine gemessenen Öffnungen.
+
 ## 0.3.52
 
 - Sommermodus in den globalen Einstellungen nur nach Bestätigung ein- oder ausschalten.

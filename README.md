@@ -1,4 +1,4 @@
-# Heizungsmanager · 0.3.1
+# Heizungsmanager · 0.3.53
 
 Lokale Home-Assistant-Custom-Integration mit vier Heizphasen je Raum. Quellcode: [gwmpvv5948-dot/Heizungsmanager](https://github.com/gwmpvv5948-dot/Heizungsmanager). [Versionsübersicht](CHANGELOG.md).
 
@@ -61,7 +61,7 @@ Die Tests verwenden HA-Grenzstellen als Doubles und schalten keine echten Gerät
 
 ## Eingerichtetes Arbeitszimmer
 
-Seit 4. November 2026 ist das Arbeitszimmer als eigener HA-Eintrag eingerichtet, mit Automatik und eigenem Fahrplan/Einstellungen. Raumtemperatur: `sensor.nspanelaz_temperature`; Fensterkontakt: `binary_sensor.aqara_az_fenster`; Heizkörper-Regler: `climate.az_vtherm` (bestehender VTherm mit `climate.az_thermostat_mqtt` darunter); Wetter: `weather.dresden_stadt`. Keine Midea und kein zweiter Temperatursensor zugeordnet. Der primäre Sensor wird daher effektiv zu 100 % verwendet.
+Seit 4. November 2026 ist das Arbeitszimmer als eigener HA-Eintrag eingerichtet, mit Automatik und eigenem Fahrplan/Einstellungen. Raumtemperatur: `sensor.nspanelaz_temperature`; Fensterkontakt: `binary_sensor.aqara_az_fenster`; Heizkörper-Regler: `climate.az_vtherm` (Zuordnung über `underlying_entities`, neues Thermostat `climate.az_therm_mqtt2`, zuvor `climate.az_thermostat_mqtt`); Wetter: `weather.dresden_stadt`. Keine Midea und kein zweiter Temperatursensor zugeordnet. Der primäre Sensor wird daher effektiv zu 100 % verwendet.
 
 Startplan: Mo–Fr Morgens 06:20, Tag 07:05, Abend 17:00, Nacht 22:00; Sa–So Morgens 08:00, Tag 08:45, Abend 17:00, Nacht 22:00. Zunächst 21 °C in den ersten drei Phasen und 18 °C nachts, jeweils ausschließlich Heizkörper. Dies sind veränderbare Startwerte. Bei der Einrichtung wurde der 21-°C-Sollwert am AZ-VTherm und dessen Heizbetrieb geprüft; die Fenster-Heizpause bleibt aktiv.
 

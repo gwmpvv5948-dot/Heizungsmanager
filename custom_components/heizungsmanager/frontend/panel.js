@@ -1,9 +1,9 @@
 import {mountPhases,phaseError} from './phase-editor.js?v=0.3.44';
 import {wallHeaterSwitch,wallHeaterPowerId} from './energy-overview.js?v=0.3.35';
 import {houseHeatView,houseHeatCSS} from './house-heat-view.js?v=0.3.49';
-import {overviewHTML,overviewCSS,quickOverviewCSS,roomOverview} from './overview.js?v=0.3.35';
+import {overviewHTML,overviewCSS,quickOverviewCSS,roomOverview} from './overview.js?v=0.3.53';
 import {dayStart} from './consumption.js?v=0.3.29';
-import './heizungsmanager-card.js?v=0.3.29';
+import './heizungsmanager-card.js?v=0.3.53';
 
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const SETTINGS = [

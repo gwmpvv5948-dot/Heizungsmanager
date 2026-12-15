@@ -1,5 +1,5 @@
 import {energyOverview,energyOverviewCSS} from './energy-overview.js?v=0.3.35';
-import {equipmentStatus} from './equipment.js?v=0.3.29';
+import {equipmentStatus,radiatorAction} from './equipment.js?v=0.3.53';
 import {powerWatts,energyKwh,counterToday,dayStart} from './consumption.js?v=0.3.29';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=(v,d=1)=>Number.isFinite(v)?v.toLocaleString('de-DE',{maximumFractionDigits:d}):'—';
@@ -11,23 +11,26 @@ export function roomOverview(states,now=Date.now()){
   const a=s.attributes,c=a.config,devices=equipmentStatus(states,c),age=(now-Date.parse(a.updated))/60000;
   const offline=!ok(s)||Boolean(a.error)||!Number.isFinite(age)||age>2||!Number.isFinite(a.temperature)||devices.some(d=>d.kind!=='wall_heater'&&!d.available)||[c.radiators,c.heat_pump].filter(Boolean).some(id=>!ok(states[id]));
   const roomRadiators=devices.filter(d=>d.kind==='radiator');
-  const valve=states[c.radiators]?.attributes?.valve_open_percent;
+  const controller=states[c.radiators],action=radiatorAction(controller);
+  const valve=controller?.attributes?.valve_open_percent;
+  const validValve=ok(controller)&&Number.isFinite(valve)&&valve>=0&&valve<=100;
   const openings=roomRadiators.flatMap(d=>{
-    const opening=d.valveClosing===null
-      ? (roomRadiators.length===1&&ok(states[c.radiators])?valve:null)
-      : 100-d.valveClosing;
-    return d.available&&Number.isFinite(opening)&&opening>=0&&opening<=100
-      ? [{name:d.name,value:opening}] : [];
+    const opening=d.valveOpening??(!d.splitValve&&roomRadiators.length===1&&validValve&&
+      !['idle','off'].includes(d.radiatorAction)?valve:null);
+    return d.available&&opening!==null?[{name:d.name,value:opening}]:[];
   });
+  const activeRadiators=roomRadiators.filter(d=>d.available&&d.radiatorAction==='heating');
+  const fallback=action===null&&roomRadiators.some(d=>d.available&&!d.radiatorAction)&&validValve;
+  const radiatorHeating=activeRadiators.length>0||(fallback&&valve>0);
   const powerState=states[c.power_sensor];
   const watts=ok(powerState)?powerWatts(powerState):null;
   const pumpRunning=watts>80&&devices.some(d=>d.kind==='heat_pump'&&states[d.id]?.state==='heat');
   const pumpHeating=devices.some(d=>d.kind==='heat_pump'&&states[d.id]?.attributes?.hvac_action==='heating');
-  const heating=pumpRunning||devices.some(d=>states[d.id]?.attributes?.hvac_action==='heating')||(ok(states[c.radiators])&&states[c.radiators].state!=='off'&&Number.isFinite(valve)&&valve>0);
+  const heating=pumpRunning||pumpHeating||radiatorHeating;
   const near=Number.isFinite(a.target)&&Math.abs(a.temperature-a.target)<=.3;
   const eco=[c.radiators,c.heat_pump].some(id=>['eco','away','frost'].includes(states[id]?.attributes?.preset_mode));
-  const strongHeating=(pumpRunning&&watts>1000)||openings.some(({value})=>value>50)
-    ||(ok(states[c.radiators])&&states[c.radiators].state!=='off'&&valve>50);
+  const strongHeating=(pumpRunning&&watts>1000)||activeRadiators.some(d=>d.valveOpening>50)
+    ||(radiatorHeating&&validValve&&valve>50);
   const status=offline?'Offline':a.mode==='Temperaturanzeige'?'Nur Temperatur':a.window_unknown?'Kontakt unklar':a.window_open?'Fenster/Tür offen':strongHeating?'Heizt':pumpRunning&&(near||!pumpHeating)?'Hält':heating&&(pumpHeating||!near||!Number.isFinite(valve)||valve>25)?'Heizt':heating&&near?'Hält':eco||a.plan[0]?.phase==='night'?'Absenkung':'Ruht';
   const rank=offline?0:a.window_unknown||a.window_open?1:status==='Heizt'?2:3;
   const next=a.plan.find(p=>Number.isFinite(p.target)&&p.target!==a.target);
@@ -52,7 +55,8 @@ export function radiatorTotals(states,rooms,history={},now=Date.now(),zone='Euro
   const powerId=typeof source==='string'?source:null;
   if(!powers.has(powerId||id)){
    powers.add(powerId||id);const value=ok(states[powerId])?powerWatts(states[powerId]):null;
-   if(value!==null){watts+=value;powerCount++;}
+   if(value!==null){const idle=['idle','off'].includes(radiatorAction(states[c.radiators]));
+     watts+=idle?0:value;powerCount++;}
   }
   if(!energies.has(id)){
    energies.add(id);const value=!ok(state)?null:c.radiator_energy_period==='daily'?energyKwh(state):counterToday(history[id],state,start,new Date(now)).value;
@@ -67,7 +71,7 @@ function climateGauge(watts){
  return `<svg class="room-climate-gauge" viewBox="0 0 16 12" aria-hidden="true"><path d="M2 9a6 6 0 0 1 12 0" fill="none" stroke="currentColor" stroke-opacity=".45"/><path d="M8 9H3" transform="rotate(${angle} 8 9)" stroke="currentColor" stroke-linecap="round"/></svg>${num(watts,0)} W`;
 }
 function valveIndicators(openings){
- return openings.map(({name,value})=>`<span class="valve-opening" title="${esc(name)} · Öffnung laut Regler"><i class="${value>0?"valve-open":""}" aria-hidden="true" style="--opening:${value}%"></i>${num(value)} %</span>`).join('');
+ return openings.map(({name,value})=>`<span class="valve-opening" title="${esc(name)} · Ventilvorgabe"><i class="${value>0?"valve-open":""}" aria-hidden="true" style="--opening:${value}%"></i>${num(value)} %</span>`).join('');
 }
 function quickControls(room, draft, now, zone, busy, error) {
  const override=room.override?.until*1000>now?room.override:null;

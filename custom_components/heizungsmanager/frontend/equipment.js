@@ -17,6 +17,13 @@ function underlying(state) {
 function status(state) {
   return {available:available(state),mode:available(state)?modeLabel(state.state):'Nicht verfügbar',action:modeLabel(attribute(state,'hvac_action')),target:available(state) && Number.isFinite(state.attributes?.temperature)?state.attributes.temperature:null};
 }
+// A configured valve position is a setpoint, never proof of heat flow.
+export function radiatorAction(state) {
+  if(!available(state)) return null;
+  if(state.state==='off') return 'off';
+  const action=attribute(state,'hvac_action');
+  return ['idle','off','heating'].includes(action)?action:null;
+}
 export function equipmentStatus(states, config) {
   const tiles=[];
   if(config.radiators) {
@@ -25,8 +32,16 @@ export function equipmentStatus(states, config) {
     for(const id of devices.length?devices:[config.radiators]) {
       const device=states[id];
       const base=id.slice('climate.'.length);
-      const valveEntity=`number.${base}_valve_closing_degree`;
-      tiles.push({kind:'radiator',id,name:device?.attributes?.friendly_name || (devices.length?'Heizkörper':'Heizkörper-Regler'),...status(device),controllerMode:available(controller)?modeLabel(controller.state):'Nicht verfügbar',valveEntity,valveClosing:percent(states[valveEntity]),valveAvailable:available(states[valveEntity])});
+      const action=radiatorAction(controller)??radiatorAction(device);
+      const prefix=`number.${base}_`;
+      const heatId=prefix+'heating_valve_position',idleId=prefix+'idle_valve_position';
+      const split=Boolean(states[heatId]||states[idleId]);
+      const valveEntity=split
+        ? (action==='heating'?heatId:action==='idle'?idleId:null)
+        : prefix+'valve_closing_degree';
+      const value=valveEntity?percent(states[valveEntity]):null;
+      const opening=split?value:value===null?null:100-value;
+      tiles.push({kind:'radiator',id,name:device?.attributes?.friendly_name || (devices.length?'Heizkörper':'Heizkörper-Regler'),...status(device),controllerMode:available(controller)?modeLabel(controller.state):'Nicht verfügbar',valveEntity,valveOpening:opening,valveClosing:opening===null?null:100-opening,valveAvailable:value!==null,splitValve:split,radiatorAction:action});
     }
   }
   if(config.heat_pump) {

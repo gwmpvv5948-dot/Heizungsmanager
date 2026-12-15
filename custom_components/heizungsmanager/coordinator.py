@@ -342,7 +342,13 @@ class HeatingCoordinator(DataUpdateCoordinator):
         r = None
         if rad and rad.state not in ("unknown", "unavailable"):
             percent = finite(rad.attributes.get("valve_open_percent"), 0, 100)
-            r = percent / 100 if percent is not None else (1.0 if rad.attributes.get("hvac_action") == "heating" else 0.0 if rad.state == "off" or rad.attributes.get("hvac_action") in ("idle", "off") else None)
+            action = rad.attributes.get("hvac_action")
+            if rad.state == "off" or action in ("idle", "off"):
+                r = 0.0
+            elif percent is not None:
+                r = percent / 100
+            elif action == "heating":
+                r = 1.0
         return (p if self.config.get("heat_pump") else 0.0), (r if self.config.get("radiators") else 0.0)
 
     def detect_manual(self, now):
