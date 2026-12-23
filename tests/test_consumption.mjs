@@ -47,3 +47,16 @@ test('power display accepts only valid W/kW and distinguishes zero from missing'
  for(const value of ['',' ','NaN','unknown','unavailable','-1'])assert.equal(powerWatts(state(value,'W')),null);
  assert.equal(powerWatts(state(1,'kWh')),null);assert.equal(powerWatts(undefined),null);
 });
+
+test('AZ and Carla startup rollback retains high water and never adds lifetime',()=>{
+ for(const [initial,high,restored,last,expected] of [[110.117,111.044,111.042,111.055,.938],[44.888,45.138,45.120,45.229,.341]]){
+  const rows=[point(start,initial),point('2026-11-04T06:00Z',high),point('2026-11-04T07:00Z',restored)];
+  assert.ok(Math.abs(counterToday(rows,state(last),start,now).value-expected)<1e-8);
+ }
+});
+test('ambiguous backwards counters are incomplete and restored live values unknown',()=>{
+ const rows=[point(start,100)];
+ assert.equal(counterToday(rows,state(80),start,now).value,0);
+ assert.match(counterToday(rows,state(80),start,now).note,/unvollständig/);
+ assert.equal(energyKwh({state:'45',attributes:{unit_of_measurement:'kWh',restored:true}}),null);
+});

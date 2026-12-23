@@ -1,4 +1,4 @@
-# Heizungsmanager · 0.3.55
+# Heizungsmanager · 0.3.56
 
 Lokale Home-Assistant-Custom-Integration mit vier Heizphasen je Raum. Quellcode: [gwmpvv5948-dot/Heizungsmanager](https://github.com/gwmpvv5948-dot/Heizungsmanager). [Versionsübersicht](CHANGELOG.md).
 
@@ -191,3 +191,5 @@ weiterhin. Aus/Beobachten werden dadurch nicht automatisch aktiviert.
 Automatische Sollwert-Echos des gemeinsamen Reglers, Absenkung auf 7 °C und
 Start-/Restore-Platzhalter werden nicht als manuelle Wünsche übernommen.
 Das Panel zeigt die Übernahme und Ablaufzeit; „Zum Zeitplan zurück“ beendet sie.
+
+Kleine Rücksprünge kumulativer Energiezähler nach HA-Neustarts werden bei Tages- und Hauswärmeberechnung abgefangen. Unklare größere Rücksprünge werden als unvollständig markiert. Bestehende verfälschte Historienwerte benötigen eine geprüfte Korrektur aus der Recorder-Historie; das Update verändert keine bereits gespeicherten Tageswerte automatisch.

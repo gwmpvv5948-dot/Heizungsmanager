@@ -1,3 +1,11 @@
+## 0.3.56
+
+- Kleine Rücksprünge kumulativer Energiezähler nach einer Wiederherstellung werden nicht mehr als Rücksetzung mit erneutem Gesamtverbrauch gezählt. Hauswärme-Fortschreibung und Tagesanzeige halten dabei den letzten höchsten gültigen Stand fest.
+- Klar erkennbare Rücksetzungen werden weiterhin berücksichtigt; unklare größere Rücksprünge bleiben als unvollständig gekennzeichnet. Wiederhergestellte ungültige Energiezustände werden im Frontend ausgelassen.
+- Frontend-Importversionen für Übersicht und Raumkacheln aktualisiert, damit die korrigierte Berechnung überall geladen wird.
+- Regressionstests für die beobachteten Rücksprünge in Arbeitszimmer und Carla, Fortschreibung über mehrere Aktualisierungen, unklare Rücksprünge und wiederhergestellte Zustände.
+- Bereits verfälschte Summen werden nicht pauschal beim Update umgeschrieben. Die auf der lokalen Instanz geprüfte Datenkorrektur wurde separat aus der Recorder-Historie durchgeführt; persönliche Daten und Wartungsskripte sind nicht Bestandteil dieses Releases.
+
 ## 0.3.55
 
 - Unter „Klima · Geräteinstellungen“ lässt sich die Solltemperatur direkt am Klimagerät einstellen. Die Auswahl wird sofort übertragen. Raumziel, Zeitplan und Betriebsmodus bleiben unverändert. Eine aktive Automatik kann den Sollwert später wieder ändern.

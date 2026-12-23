@@ -21,6 +21,24 @@ def kwh(state):
         return None
 
 
+def counter_step(previous, value):
+    """Keep the high-water mark across small restored counter rollbacks.
+
+    A near-zero / large fall can be a real reset. Other unexplained falls
+    remain incomplete instead of adding a lifetime reading as consumption.
+    """
+    if value >= previous:
+        return value - previous, value, False
+    drop = previous - value
+    if value <= min(.1, previous * .1) and drop >= .05:
+        return value, value, False
+    if drop <= max(.5, previous * .02):
+        return 0., previous, False
+    if value <= previous * .5:
+        return value, value, False
+    return 0., previous, True
+
+
 def advance(previous, records, current, begin, end, source, on_delta=None):
     """Checkpoint deltas, handling counter resets without adding lifetime totals."""
     result=dict(previous or {})
@@ -39,11 +57,14 @@ def advance(previous, records, current, begin, end, source, on_delta=None):
             # Keep the last valid counter so the next reading catches up.
             continue
         if last is not None:
-            delta = value - last if value >= last else value
+            delta, checkpoint, uncertain = counter_step(last, value)
+            partial |= uncertain
             total += delta
             if on_delta is not None:
                 on_delta(stamp, delta)
-        last=value
+            last=checkpoint
+        else:
+            last=value
     return {'source':source,'last':last,'added':total,'until':end,'partial':partial}
 
 

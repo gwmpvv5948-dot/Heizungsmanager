@@ -116,3 +116,21 @@ class HouseReadingTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await meter.record_reading(value)
         meter.async_refresh.assert_not_awaited()
+
+class RestoredCounterTests(unittest.TestCase):
+    def test_real_az_rollback_never_adds_lifetime_total(self):
+        r=advance({},[row(50,110.117),row(150,111.044),row(180,111.042)],row(200,111.055),100,200,'sensor.az')
+        self.assertAlmostEqual(r['added'],.938)
+        self.assertAlmostEqual(r['last'],111.055)
+    def test_rollback_checkpoint_survives_refresh_restart(self):
+        r=advance({'source':'s','last':45.138,'added':.25},[],row(200,45.120),100,200,'s')
+        self.assertEqual(r['last'],45.138)
+        r=advance(r,[row(230,45.13)],row(250,45.229),200,250,'s')
+        self.assertAlmostEqual(r['added'],.341)
+    def test_ambiguous_drop_does_not_invent_consumption(self):
+        r=advance({'source':'s','last':100,'added':2},[],row(200,80),100,200,'s')
+        self.assertEqual(r['added'],2);self.assertEqual(r['last'],100);self.assertTrue(r['partial'])
+    def test_restored_energy_state_is_ignored(self):
+        restored=row(150,45);restored.attributes['restored']=True
+        r=advance({'source':'s','last':50,'added':2},[restored],row(200,51),100,200,'s')
+        self.assertEqual(r['added'],3)
