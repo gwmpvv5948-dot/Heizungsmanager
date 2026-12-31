@@ -1,14 +1,14 @@
 import {mountPhases,phaseError} from './phase-editor.js?v=0.3.44';
-import {wallHeaterSwitch,wallHeaterPowerId} from './energy-overview.js?v=0.3.56';
+import {wallHeaterSwitch,wallHeaterPowerId} from './energy-overview.js?v=0.3.57';
 import {houseHeatView,houseHeatCSS} from './house-heat-view.js?v=0.3.49';
-import {overviewHTML,overviewCSS,quickOverviewCSS,roomOverview} from './overview.js?v=0.3.56';
-import {dayStart} from './consumption.js?v=0.3.56';
-import './heizungsmanager-card.js?v=0.3.56';
+import {overviewHTML,overviewCSS,quickOverviewCSS,roomOverview} from './overview.js?v=0.3.57';
+import {dayStart,loadEnergyHistory} from './consumption.js?v=0.3.57';
+import './heizungsmanager-card.js?v=0.3.57';
 
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const SETTINGS = [
   {title:'Geräte und Messwerte', description:'Mindestens eine Wärmequelle je Raum zuordnen. In den Phasen dürfen nur zugeordnete Quellen ausgewählt werden. Vorhandene VTherm-Regler übernehmen weiterhin die Geräteansteuerung.', fields:[
-    {key:'window_sensor',label:'Tür-/Fensterkontakt (optional)',domain:'binary_sensor',optional:true,hint:'on = Tür offen, off = Tür geschlossen.'},
+    {key:'window_sensor',label:'Tür-/Fensterkontakt (optional)',domain:'binary_sensor',optional:true,hint:'Der Kontakt pausiert Regelung und Lernen. Für die Fenstersteuerung denselben Kontakt wie in VTherm wählen.'},
     {key:'heat_pump',label:'Midea / Wärmepumpen-Regler (optional)',domain:'climate',optional:true,hint:'Der vorhandene WZ-Midea-Regler, nicht zusätzlich das darunterliegende Gerät.'},
     {key:'radiators',label:'Heizkörper-Regler (optional)',domain:'climate',optional:true,hint:'WZ VTherm steuert weiterhin WZ1 und WZ2.'},
     {key:'weather',label:'Wetterentität für Dresden',domain:'weather',hint:'Der Standort wird in der Wetterintegration festgelegt. Stündliche Vorhersage bevorzugt.'},
@@ -52,7 +52,7 @@ const SETTINGS = [
     {key:'pump_overheat_margin',label:'Mindestlaufzeit abbrechen ab Soll + (°C)',type:'number',min:0.3,max:2,step:0.1,hint:'Standard 0,5 °C. Verhindert Weiterheizen bei deutlicher Überschreitung; anschließend gilt die Mindestpause.'}
   ]},
   {title:'Tür, Sensoren und manuelle Änderungen',description:'Diese Grenzen gelten für die Automatik. Im Beobachtungsmodus werden keine Heizbefehle gesendet.',fields:[
-    {key:'window_delay_seconds',label:'Verzögerung bei offener Tür (Sekunden)',type:'number',min:0,max:120,step:5},
+    {key:'window_delay_seconds',label:'Verzögerung ohne VTherm (Sekunden)',type:'number',min:0,max:120,step:5,hint:'Gilt nur für Geräte ohne passende VTherm-Fenstererkennung.'},
     {key:'sensor_timeout_minutes',label:'Maximales Alter der Raumtemperatur (Minuten)',type:'number',min:10,max:360,step:10,hint:'Ungültige oder zu alte Messwerte pausieren die Automatik und fordern beide Regler zum Ausschalten auf.'},
     {key:'manual_pause_minutes',label:'Pause nach manueller Geräteänderung (Minuten)',type:'number',min:15,max:480,step:15,hint:'Während dieser Zeit werden manuell gewählte Sollwerte nicht überschrieben.'}
   ]}
@@ -98,15 +98,22 @@ class HeizungsmanagerPanel extends HTMLElement {
     const rooms=roomOverview(this._hass.states),zone=this._hass.config?.time_zone||'Europe/Berlin';
     const ids=[...new Set([...rooms.flatMap(r=>[r.config.radiators?r.config.radiator_energy_sensor:null,r.config.pump_daily_energy_sensor,r.config.wall_heater_daily_energy_sensor,r.roomId==="wohnzimmer"&&this._hass.states[wallHeaterPowerId(r.config)]?wallHeaterPowerId(r.config):null]),this._hass.states[wallHeaterSwitch]?wallHeaterSwitch:null].filter(Boolean))].sort();
     if(!ids.length)return;
-    const start=dayStart(new Date(),zone).toISOString(),key=JSON.stringify([start,ids]);
-    if(this._radiatorLoading||(key===this._radiatorHistoryKey&&Date.now()-(this._radiatorFetched||0)<60000))return;
+    const counters=rooms.filter(r=>r.config.radiators && r.config.radiator_energy_period!=='daily')
+      .map(r=>r.config.radiator_energy_sensor).filter(Boolean).sort();
+    const start=dayStart(new Date(),zone),key=JSON.stringify([start,ids,counters]);
+    if(key===this._radiatorHistoryKey&&(this._radiatorLoading||Date.now()-(this._radiatorFetched||0)<60000))return;
     if(key!==this._radiatorHistoryKey)this._radiatorHistory={};
     this._radiatorHistoryKey=key;this._radiatorFetched=Date.now();this._radiatorLoading=true;
     try{
-      const data=await this._hass.callWS({type:'history/history_during_period',start_time:start,entity_ids:ids,include_start_time_state:true,significant_changes_only:true,minimal_response:false,no_attributes:false});
+      const data=await loadEnergyHistory(this._hass,start,ids,counters);
       if(key===this._radiatorHistoryKey)this._radiatorHistory=data;
-    }catch{this._radiatorHistory={};}
-    finally{this._radiatorLoading=false;if(this.isConnected&&this.tab==='home')this.updateOverview();}
+    }catch{if(key===this._radiatorHistoryKey)this._radiatorHistory={};}
+    finally{
+      if(key===this._radiatorHistoryKey){
+        this._radiatorLoading=false;
+        if(this.isConnected&&this.tab==='home')this.updateOverview();
+      }
+    }
   }
   async refreshHouseHeat(){
     if(this._houseHeatLoading||Date.now()-(this._houseHeatFetched||0)<60000)return;
@@ -465,7 +472,28 @@ class HeizungsmanagerPanel extends HTMLElement {
     this.shadowRoot.append(dialog);
     dialog.showModal();
   }
+  windowSettings() {
+    const config=this.draft;
+    const devices=[config.radiators,config.heat_pump].filter(Boolean);
+    if(!devices.length||!config.window_sensor)return '';
+    const controls=devices.map(id=>{
+      const state=this._hass.states[id],attrs=state?.attributes,w=attrs?.window_manager;
+      if(!attrs?.is_window_configured || attrs.restored || ['unavailable','unknown'].includes(state.state)
+          || w?.window_sensor_entity_id!==config.window_sensor || !['on','off'].includes(w.window_state))return null;
+      return w;
+    });
+    if(controls.some(w=>!w))return '';
+    const delay=value=>Number.isFinite(value)&&value>=0?value+' s':'–';
+    const times=[...new Set(controls.map(w=>'Öffnen '+delay(w.window_delay_sec)+' · Schließen '+delay(w.window_off_delay_sec)))];
+    const bypass=controls.some(w=>w.is_window_bypass)?' · Bypass aktiv':'';
+    return '<div class="field"><strong>Fenstersteuerung über VTherm</strong><span>'+
+      escapeHTML(times.join(' / ')+bypass)+'</span><small><a style="color:var(--primary-color)" href="/config/integrations/integration/versatile_thermostat">Versatile Thermostat</a> → Central configuration oder Raumregler → Konfigurieren → Fensteröffnungserkennung</small></div>';
+  }
   field(field) {
+    if(field.key==='window_delay_seconds'){
+      const settings=this.windowSettings();
+      if(settings)return '<div data-window-settings>'+settings+'</div>';
+    }
     if((field.key.startsWith("wall_heater_")||field.key==="midea_follow_me")&&this.draft.room_id!=="wohnzimmer")return "";
     const value=this.draft[field.key] ?? (field.key==="wall_heater_power_sensor"&&this._hass.states[wallHeaterPowerId(this.draft)]?wallHeaterPowerId(this.draft):"");
     let input;
@@ -479,7 +507,8 @@ class HeizungsmanagerPanel extends HTMLElement {
     } else {
       input=`<input id="${field.key}" name="${field.key}" type="${field.type}" value="${escapeHTML(field.type==='time'?String(value).slice(0,5):value)}" ${field.type==='number'?`min="${field.min}" max="${field.max}" step="${field.step}"`:'step="60"'} required>`;
     }
-    return `<div class="field"><label for="${field.key}">${escapeHTML(field.label)}</label>${input}${field.hint?`<small>${escapeHTML(field.hint)}</small>`:''}</div>`;
+    const html=`<div class="field"><label for="${field.key}">${escapeHTML(field.label)}</label>${input}${field.hint?`<small>${escapeHTML(field.hint)}</small>`:''}</div>`;
+    return field.key==='window_delay_seconds'?'<div data-window-settings>'+html+'</div>':html;
   }
   render() {
     if(!this._loaded) return;
@@ -534,7 +563,13 @@ class HeizungsmanagerPanel extends HTMLElement {
       form.addEventListener('change',event=>{
         if(event.target.tagName==='SELECT') {this.draft[event.target.name]=event.target.value;this._dirty=true;content.querySelector('.feedback').textContent='Ungespeicherte Änderungen';}
       });
-      form.addEventListener('change',event=>{if(['heat_pump','radiators'].includes(event.target.name))bindPhases();});
+      form.addEventListener('change',event=>{
+        if(['heat_pump','radiators'].includes(event.target.name))bindPhases();
+        if(['heat_pump','radiators','window_sensor'].includes(event.target.name)){
+          const field=SETTINGS.flatMap(group=>group.fields).find(f=>f.key==='window_delay_seconds');
+          form.querySelector('[data-window-settings]').outerHTML=this.field(field);
+        }
+      });
       form.addEventListener('submit',async event=>{
         event.preventDefault();
         if(await this.save(form))bindPhases();

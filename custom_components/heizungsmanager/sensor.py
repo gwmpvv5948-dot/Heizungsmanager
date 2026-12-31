@@ -12,6 +12,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 class RoomTemperatureSensor(CoordinatorEntity, SensorEntity):
     _attr_has_entity_name = True
+    # Keep source diagnostics live. The source sensors have their own history.
+    _unrecorded_attributes = frozenset({"sources"})
     _attr_name = "Heizungsmanager WZ Raumtemperatur"
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_device_class = SensorDeviceClass.TEMPERATURE
@@ -43,7 +45,9 @@ class HeatingPlanSensor(CoordinatorEntity, SensorEntity):
     _attr_name = "Heizungsmanager WZ Fahrplan"
     _attr_icon = "mdi:chart-timeline-variant"
     # Home Assistant reads these exclusions when it creates the entity class.
-    _unrecorded_attributes = frozenset({"plan", "history", "config", "model", "updated"})
+    _unrecorded_attributes = frozenset({
+        "plan", "history", "config", "model", "updated", "temperature_info"
+    })
 
     def __init__(self, coordinator, entry):
         super().__init__(coordinator)

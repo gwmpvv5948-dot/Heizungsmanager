@@ -7,10 +7,11 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 from .const import DOMAIN, DEFAULTS
+from .window_control import window_control
 from .model import normalize_config, PHASES, SOURCES, ROOMS
 
 
-def schema(values):
+def schema(values, *, delegated=False):
     values = normalize_config(values)
     fields = {}
     if values["room_id"] == "wohnzimmer":
@@ -56,6 +57,8 @@ def schema(values):
 
                                 ("window_delay_seconds", 0, 120, 5), ("sensor_timeout_minutes", 10, 360, 10),
                                 ("manual_pause_minutes", 15, 480, 15)):
+        if delegated and key == "window_delay_seconds":
+            continue
         fields[vol.Required(key, default=values[key])] = selector.NumberSelector(
             selector.NumberSelectorConfig(min=low, max=high, step=step, mode="box"))
     return vol.Schema(fields, extra=vol.REMOVE_EXTRA)
@@ -148,9 +151,15 @@ class HeizungsmanagerFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class HeizungsmanagerOptions(config_entries.OptionsFlow):
+    def room_schema(self, values):
+        ownership = window_control(self.hass.states, values)
+        return schema(values, delegated=bool(ownership.managed and not ownership.local))
+
     async def async_step_init(self, user_input=None):
         errors = {}
+        saved = {**DEFAULTS, **self.config_entry.data, **self.config_entry.options}
         if user_input is not None:
+            user_input.setdefault("window_delay_seconds", saved["window_delay_seconds"])
             for key in ("heat_pump", "radiators", "window_sensor", "power_sensor", "secondary_temperature_sensor", "pump_daily_energy_sensor", "radiator_energy_sensor"):
                 user_input.setdefault(key, "")
             error = validate(user_input)
@@ -162,14 +171,14 @@ class HeizungsmanagerOptions(config_entries.OptionsFlow):
                     other = {**entry.data, **entry.options}
                     if devices.intersection({other.get("heat_pump"), other.get("radiators")}):
                         errors["base"] = "shared_device"
-                        return self.async_show_form(step_id="init", data_schema=schema(user_input), errors=errors)
+                        return self.async_show_form(step_id="init", data_schema=self.room_schema(user_input), errors=errors)
                 if user_input["room_id"] != self.config_entry.data.get("room_id", "wohnzimmer"):
                     errors["base"] = "room_immutable"
-                    return self.async_show_form(step_id="init", data_schema=schema(user_input), errors=errors)
+                    return self.async_show_form(step_id="init", data_schema=self.room_schema(user_input), errors=errors)
                 # Explicit empty value allows removing the optional power sensor.
                 user_input.setdefault("power_sensor", "")
                 user_input.setdefault("secondary_temperature_sensor", "")
                 return self.async_create_entry(title="", data=user_input)
             errors["base"] = error
-        values = {**DEFAULTS, **self.config_entry.data, **self.config_entry.options, **(user_input or {})}
-        return self.async_show_form(step_id="init", data_schema=schema(values), errors=errors)
+        values = {**saved, **(user_input or {})}
+        return self.async_show_form(step_id="init", data_schema=self.room_schema(values), errors=errors)

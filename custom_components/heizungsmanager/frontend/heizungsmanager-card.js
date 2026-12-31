@@ -1,6 +1,6 @@
-import {roomView,deviceControls,roomCSS} from './room-view.js?v=0.3.56';
-import {consumptionRows,dayStart} from './consumption.js?v=0.3.56';
-import {equipmentStatus,modeLabel,swingLabel} from './equipment.js?v=0.3.56';
+import {roomView,deviceControls,roomCSS} from './room-view.js?v=0.3.57';
+import {consumptionRows,dayStart,loadEnergyHistory} from './consumption.js?v=0.3.57';
+import {equipmentStatus,modeLabel,swingLabel} from './equipment.js?v=0.3.57';
 /* Local Lovelace card. No CDN, remote fonts or remote scripts. */
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const clock = value => new Date(value).toLocaleTimeString('de-DE', {hour:'2-digit',minute:'2-digit'});
@@ -26,16 +26,23 @@ class HeizungsmanagerCard extends HTMLElement {
   }
   async refreshEnergyHistory(config) {
     if(!config.radiators || !config.radiator_energy_sensor || config.radiator_energy_period==='daily')return;
-    const start=dayStart(new Date(),this._hass.config?.time_zone || 'Europe/Berlin').toISOString();
-    const key=config.radiator_energy_sensor+start;
-    if(this._energyLoading || (key===this._energyKey && Date.now()-(this._energyFetchedAt||0)<60000))return;
+    const start=dayStart(new Date(),this._hass.config?.time_zone || 'Europe/Berlin');
+    const id=config.radiator_energy_sensor;
+    const key=id+start.toISOString();
+    if(key===this._energyKey && (this._energyLoading || Date.now()-(this._energyFetchedAt||0)<60000))return;
     if(key!==this._energyKey)this._energyHistory=null;
-    this._energyKey=key;this._energyFetchedAt=Date.now();this._energyLoading=true;this._energyError=null;
+    this._energyKey=key;this._energyFetchedAt=Date.now();this._energyLoading=true;
     try {
-      const result=await this._hass.callWS({type:'history/history_during_period',start_time:start,entity_ids:[config.radiator_energy_sensor],include_start_time_state:true,significant_changes_only:true,minimal_response:false,no_attributes:false});
-      this._energyHistory=result[config.radiator_energy_sensor] || [];
-    } catch(error) {this._energyHistory=null;this._energyError='HA-Historie für den Tagesverbrauch nicht verfügbar';}
-    finally {this._energyLoading=false;if(this.isConnected)this.render();}
+      const result=await loadEnergyHistory(this._hass,start,[id],[id]);
+      if(key===this._energyKey)this._energyHistory=result[id] || [];
+    } catch {
+      if(key===this._energyKey)this._energyHistory=null;
+    } finally {
+      if(key===this._energyKey){
+        this._energyLoading=false;
+        if(this.isConnected)this.render();
+      }
+    }
   }
   getCardSize() { return 10; }
   static getStubConfig() { return {entity:'sensor.heizungsmanager_wz_fahrplan'}; }

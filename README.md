@@ -1,4 +1,4 @@
-# Heizungsmanager · 0.3.56
+# Heizungsmanager · 0.3.57
 
 Lokale Home-Assistant-Custom-Integration mit vier Heizphasen je Raum. Quellcode: [gwmpvv5948-dot/Heizungsmanager](https://github.com/gwmpvv5948-dot/Heizungsmanager). [Versionsübersicht](CHANGELOG.md).
 
@@ -36,6 +36,18 @@ Ein kleines thermisches Modell lernt Wärmeverlust und separate Heizbeiträge au
 
 Stündliche Außentemperaturvorhersagen werden alle 30 Minuten aus der gewählten HA-Wetterentität abgerufen. Fehlen sie, gilt die aktuelle Außentemperatur; fehlt auch diese, ist die Annahme 5 °C ausdrücklich sichtbar. Sonne, Wind und Bewölkung werden nicht modelliert. Wetteranbieter und verwendete Geräteintegrationen können Internet benötigen; Planung, Lernen und Bedienung laufen lokal.
 
+Der Recorder speichert die Raumtemperatur und den Status des Heizplans weiterhin. Die Quelldetails `sources` am Temperatursensor und `temperature_info` am Fahrplansensor bleiben live verfügbar. Ihre zusätzliche Speicherung im Verlauf entfällt. Die Aufzeichnung der einzelnen Quellsensoren ändert sich dadurch nicht.
+
+## Fenster und Türen mit Versatile Thermostat
+
+1. In Versatile Thermostat (VTherm) unter **Central configuration → Konfigurieren → Fensteröffnungserkennung** die Aktion sowie die Wartezeiten nach dem Öffnen und Schließen festlegen.
+2. In jedem beteiligten VTherm-Regler die Fenstererkennung mit dem Kontakt des jeweiligen Raums einrichten und die Übernahme der zentralen Fensterkonfiguration aktivieren. Individuelle VTherm-Zeiten werden ebenfalls unterstützt.
+3. Im Heizungsmanager unter **Raum → Einstellungen** denselben Kontakt auswählen. Überwachen alle zugeordneten Regler diesen Kontakt, zeigt das Panel die von VTherm gemeldeten Zeiten und den Link zur Integration. Das zusätzliche Eingabefeld für die lokale Verzögerung entfällt.
+
+Bei offenem Kontakt pausiert der Heizungsmanager die normale Regelung, das Lernen und Midea Follow Me. VTherm entscheidet über die Fensteraktion und berücksichtigt seinen Bypass. Nach dem Schließen wartet der Heizungsmanager auf die Freigabe aller beteiligten Regler. Danach gelten der aktuelle Heizplan, manuelle Eingriffe und der Taktschutz.
+
+Die Zuordnung erfolgt je Wärmequelle. Bei fehlender oder abweichender VTherm-Fenstererkennung gilt die lokale Abschaltverzögerung nur für die betroffene Quelle. Die Betriebsart **Aus**, ein ungültiger Raumtemperaturwert und ein unbekannter Kontakt behalten Vorrang. **Beobachten** sendet weiterhin keine Heizbefehle. Die Integration verändert keine VTherm-Einstellungen.
+
 ## Taktschutz und Bedienung
 
 Midea-Mindestlaufzeit und Mindestpause sind standardmäßig jeweils 15 Minuten (5–60 einstellbar). Die Frist basiert auf dem tatsächlichen HVAC-Moduswechsel des konfigurierten Reglers. Messwertänderungen oder Änderungen der Betriebsart setzen sie nicht zurück. Nach HA-Neustart beginnt konservativ eine neue Frist. Soll + 0,5 °C beendet eine Mindestlaufzeit vorzeitig (einstellbar). Tür-Heizpause, Sensorfehler, Aus und eine neue Phase ohne Midea-Freigabe haben Vorrang. Eine Mindestpause kann Unterschreitungen der Wunschtemperatur verursachen; 18 °C sind keine garantierte Untergrenze.
@@ -45,6 +57,8 @@ Dies begrenzt Schaltbefehle des Managers. Verdichterzyklen innerhalb einer Freig
 Schnelländerungen gelten eine oder zwei Stunden oder bis zum nächsten der vier Phasenwechsel. Sie ändern nur die Zieltemperatur, nicht die erlaubten Wärmequellen. Danach gilt automatisch wieder der Plan.
 
 Beobachten plant und lernt, sendet aber keine Befehle. Automatik steuert die zugeordneten Quellen. Aus schaltet diese aus und bietet keinen zusätzlichen Frostschutz. Die ausdrücklich gewählte Betriebsart wird sofort je Raum gespeichert und nach Neustarts wiederhergestellt. Einstellungen speichern behält die Betriebsart bei; in Automatik wirken neue Einstellungen direkt. Nur eine neue Einrichtung ohne gespeicherte Betriebsart startet in Beobachten. Manuelle Geräteänderungen pausieren die Automatik für die konfigurierte Zeit.
+
+Bei einem Neustart bleibt die ursprüngliche Endzeit einer gespeicherten manuellen Pause erhalten. Ist sie bereits abgelaufen, kann die Automatik nach der Startphase wieder regeln.
 
 ## Installation und Prüfung
 
@@ -79,7 +93,9 @@ Die zuletzt erfolgreich gewählte Raumauswahl wird lokal im jeweiligen Browser g
 
 Jeder Raum zeigt unter den Gerätekacheln den Verbrauch seit Mitternacht in der HA-Zeitzone. Die Midea verwendet ihren vorhandenen kWh-Tageszähler `sensor.tasmota_energy_today_2` und zeigt daneben die aktuelle Leistung aus `sensor.tasmota_energy_power_2` in W. Leistung wird nicht mit Energie verwechselt oder als kWh behandelt. Eine eigene Integration der Leistung ist unnötig, weil Tasmota bereits einen Energiezähler liefert.
 
-Wohnzimmer-Heizkörper: `sensor.wz_verbrauch_heizung` (Tageszähler). Arbeitszimmer: `sensor.az_vtherm_energy` (fortlaufender Zähler). Für fortlaufende Zähler liest das Panel über die lokale HA-History-API den Zustand zu Tagesbeginn und die Änderungen seitdem; beobachtete Rücksetzungen werden berücksichtigt. Die Historie wird höchstens einmal pro Minute angefragt, aktuelle Zählerstände aktualisieren die Anzeige direkt. Wh und MWh werden in kWh umgerechnet. Ohne gültigen Tagesbeginn-Zählerstand oder bei fehlender Historie wird kein Wert erfunden; Historielücken werden kenntlich gemacht. Es wird keine neue Datenbank angelegt und kein Utility Meter erstellt.
+Für fortlaufende Heizkörperzähler lesen Übersicht und Raumkarte den Stand zu Tagesbeginn und die Änderungen seitdem aus dem HA-Verlauf. Fehlt der Anfangsstand, fragen sie gezielt den Zählerstand am Ende der letzten Stunde des Vortags aus den HA-Stundenstatistiken ab. Maßgeblich ist Mitternacht in der Zeitzone von Home Assistant. Die Raumkarte kennzeichnet diesen Ersatzwert. Fehlen beide Quellen, bleibt der Verbrauch unbekannt.
+
+Die Anzeige rechnet Wh und MWh in kWh um und berücksichtigt beobachtete Rücksetzungen. Bei erkennbaren Lücken weist sie auf möglicherweise unvollständige Werte hin. Bestätigte Anfangsstände aus der Statistik werden je HA-Verbindung und Tag zwischengespeichert. Sobald die Detailhistorie wieder einen gültigen Anfangsstand liefert, hat sie Vorrang. Die Berechnung ändert keine gespeicherten Daten.
 
 Die Quellen und die Art des Heizkörper-Zählers (Tageszähler/fortlaufend) lassen sich je Raum unter Einstellungen → Verbrauchsanzeige ändern. Leere optionale Quellen blenden die jeweilige Verbrauchskachel aus. Die verwendeten Heizkörperwerte sind VTherm-Schätzungen, keine Wärmemengenzähler. Midea-Strom und Heizkörper-Schätzenergie sind unterschiedliche Datengrundlagen: die gemeinsame kWh-Skala ist eine zeitlich einheitliche Übersicht, kein direkter Effizienz-, COP- oder Kostenvergleich; die Werte werden nicht addiert. Siehe [VTherm-Referenz](https://www.versatile-thermostat.org/en/docs/reference/).
 

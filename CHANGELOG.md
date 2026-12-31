@@ -1,3 +1,10 @@
+## 0.3.57
+
+- Versatile Thermostat (VTherm) übernimmt die Fensteraktion und beide Wartezeiten für jede Wärmequelle, die denselben Kontakt überwacht. Der Heizungsmanager zeigt die Zeiten an und wartet nach dem Schließen auf die Freigabe aller beteiligten Regler. Für Geräte ohne passende Fenstererkennung bleibt die lokale Verzögerung erhalten.
+- Während des Lüftens pausieren automatische Heizbefehle, Midea Follow Me und Lernen. Der VTherm-Bypass, die Betriebsart Aus und die Schutzfunktionen bleiben erhalten. Ein kurzzeitig ausgeschalteter Regler beim Neuladen löst seltener eine irrtümliche manuelle Pause aus. Laufende manuelle Pausen behalten beim Neustart ihre Endzeit.
+- Fehlt bei einem fortlaufenden Heizkörperzähler der Stand zu Tagesbeginn, verwenden Raumkarte und Übersicht den gültigen Endstand der letzten Stunde des Vortags aus der HA-Statistik. Die Anzeige kennzeichnet die Quelle und erkennbare Lücken.
+- Der Recorder spart die doppelten Diagnoseattribute `sources` und `temperature_info` aus. Raumtemperatur und Fahrplanstatus behalten ihren Verlauf. Alle Diagnosewerte stehen live weiter zur Verfügung.
+
 ## 0.3.56
 
 - Kleine Rücksprünge kumulativer Energiezähler nach einer Wiederherstellung werden nicht mehr als Rücksetzung mit erneutem Gesamtverbrauch gezählt. Hauswärme-Fortschreibung und Tagesanzeige halten dabei den letzten höchsten gültigen Stand fest.

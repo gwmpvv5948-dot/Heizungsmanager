@@ -16,6 +16,7 @@ from .midea_follow_me import IR_CODES
 from .temperature import RoomTemperature
 from .temperature_history import temperature_history
 from .wall_heater import ENTITY_ID as WALL_HEATER_ENTITY, WallHeater
+from .window_control import window_control
 from .pv import PVPreference, strommanager_snapshot, strommanager_surplus, tesla_is_charging
 
 _LOGGER = logging.getLogger(__name__)
@@ -38,6 +39,8 @@ class HeatingCoordinator(DataUpdateCoordinator):
         self.manual_until = None
         self.manual_trigger = None
         self.open_since = None
+        self._window_held = set()
+        self._settle_until = 0
         self.history = []
         self.history_attempted = None
         self.history_source = "Eigener Verlauf"
@@ -67,6 +70,16 @@ class HeatingCoordinator(DataUpdateCoordinator):
         # New installations start in observation; an explicit selection survives restart.
         mode = saved.get("mode")
         self.mode = mode if mode in ("Beobachten", "Automatik", "Aus") else "Beobachten"
+        if self.mode == "Automatik":
+            now = dt_util.now()
+            expiry = finite(saved.get("manual_until"), 0, 9999999999)
+            if expiry and 0 < expiry - now.timestamp() <= 480 * 60:
+                self.manual_until = datetime.fromtimestamp(expiry, now.tzinfo)
+                trigger = saved.get("manual_trigger")
+                if (isinstance(trigger, dict) and isinstance(trigger.get("entity_id"), str)
+                        and isinstance(trigger.get("changes"), list)
+                        and all(isinstance(item, str) for item in trigger["changes"])):
+                    self.manual_trigger = trigger
         self.history = saved.get("history", [])[-144:]
         restored = saved.get("override")
         if isinstance(restored, dict) and finite(restored.get("temperature"), 16, 24) is not None and finite(restored.get("until"), 0, 9999999999) is not None:
@@ -94,7 +107,10 @@ class HeatingCoordinator(DataUpdateCoordinator):
         await self.async_save()
 
     async def async_save(self):
-        await self.store.async_save({"model": self.model.dump(), "history": self.history[-144:], "override": self.override, "mode": self.mode})
+        await self.store.async_save({"model": self.model.dump(), "history": self.history[-144:],
+            "override": self.override, "mode": self.mode,
+            "manual_until": self.manual_until.timestamp() if self.manual_until else None,
+            "manual_trigger": self.manual_trigger if self.manual_until else None})
 
     async def async_set_override(self, temperature=None, duration="2h"):
         if temperature is not None:
@@ -165,6 +181,14 @@ class HeatingCoordinator(DataUpdateCoordinator):
         entity_id = getattr(event, "data", {}).get("entity_id")
         if entity_id and entity_id not in set(self.watched_entities()) | self.radiator_entities():
             return
+        # A reloaded VTherm can report 'off' briefly before restoring the
+        # requested mode. Do not treat this transition as a manual change.
+        if entity_id and entity_id in (self.config.get("radiators"), self.config.get("heat_pump")):
+            old = event.data.get("old_state")
+            new = event.data.get("new_state")
+            if any(not s or s.state in ("unknown", "unavailable") or s.attributes.get("restored")
+                   for s in (old, new)):
+                self._settle_until = dt_util.now().timestamp() + 15
         target = self.manual_temperature(event)
         if target:
             self._pending_manual_target = target
@@ -188,6 +212,7 @@ class HeatingCoordinator(DataUpdateCoordinator):
     async def async_apply_options(self):
         async with self.lock:
             self._startup_pending = False
+            had_pause = self.manual_until is not None
             previous_pump = self.config.get("heat_pump")
             self.config = normalize_config({**DEFAULTS, **self.entry.data, **self.entry.options})
             self.history_attempted = None
@@ -199,6 +224,8 @@ class HeatingCoordinator(DataUpdateCoordinator):
             self.room_temperature = RoomTemperature()
             self.pump_heat_active = False
             self.open_since = None
+            self._window_held.clear()
+            self._settle_until = 0
             self.forecast = []
             self.last_weather_request = 0
             # Entity changes must update the event subscription too.
@@ -209,6 +236,9 @@ class HeatingCoordinator(DataUpdateCoordinator):
             self.listen_for_stop()
             await self.async_load_temperature_history()
             await self._tick()
+            if had_pause:
+                # Options cancel the pause. A restart must not resurrect it.
+                await self.async_save()
 
     def watched_entities(self):
         return [self.config[k] for k in ("window_sensor", "heat_pump", "radiators",
@@ -459,9 +489,9 @@ class HeatingCoordinator(DataUpdateCoordinator):
                 await self.set_start_fan_medium(self.hass.states.get(state.entity_id) or state)
                 self._pump_heat_commanded = True
 
-    async def stop_both(self):
+    async def stop_both(self, keys=("radiators", "heat_pump")):
         errors = []
-        for key in ("radiators", "heat_pump"):
+        for key in keys:
             try:
                 await self.command(key, "off", 7)
             except Exception as err:
@@ -532,7 +562,7 @@ class HeatingCoordinator(DataUpdateCoordinator):
         self._startup_ready_since = self._startup_ready_since or now.timestamp()
         if now.timestamp() - self._startup_ready_since < 30:
             return True
-        self.commands = devices
+        self.commands = {} if self.manual_until else devices
         pump = self.state("heat_pump")
         self._pump_heat_commanded = bool(pump and pump.state == "heat")
         self.previous = None
@@ -559,6 +589,7 @@ class HeatingCoordinator(DataUpdateCoordinator):
                 self.last_save=now.timestamp()
             return
         manual_applied = False
+        previous_pause = self.manual_until
         if self._pending_manual_target:
             pending, self._pending_manual_target = self._pending_manual_target, None
             if self.mode == "Automatik" and not self._startup_pending:
@@ -582,23 +613,41 @@ class HeatingCoordinator(DataUpdateCoordinator):
             outside = (outside - 32) * 5 / 9
         outside = finite(outside, -30, 45)
         window = self.state("window_sensor")
-        window_unknown = bool(self.config.get("window_sensor")) and (not window or window.state not in ("on", "off"))
+        window_unknown = bool(self.config.get("window_sensor")) and (
+            not window or window.state not in ("on", "off") or window.attributes.get("restored", False))
         if window and window.state == "on":
             self.open_since = self.open_since or window.last_changed
         else:
             self.open_since = None
         window_open = self.open_since is not None
-        window_pause = window_open and (now - self.open_since).total_seconds() >= self.config["window_delay_seconds"]
+        control = window_control(self.hass.states, self.config)
+        # Suppress learning and normal commands from the physical opening
+        # until the last VTherm releases its own closing delay.
+        window_blocked = window_open or bool(control.paused)
+        local_pause = bool(control.local) and window_open and (
+            now - self.open_since).total_seconds() >= self.config["window_delay_seconds"]
+        window_pause = bool(control.paused) or local_pause
+        self._window_held.update(control.paused)
+        if not window_blocked and not window_unknown and self._window_held:
+            # VTherm may release a different mode if the contact was open
+            # during startup. Discard only expectations held by the window.
+            for key in self._window_held:
+                self.commands.pop(key, None)
+            self._window_held.clear()
         startup_blocked = self.startup_blocked(now, temp, window_unknown)
+        settling = now.timestamp() < self._settle_until
         p, r = self.activity()
         healthy_devices = all(self.state(k) and self.state(k).state not in ("unknown", "unavailable") for k in ("heat_pump", "radiators") if self.config.get(k))
-        if self.mode == "Automatik" and not window_open and not window_unknown:
+        if self.mode == "Automatik" and not (window_blocked or window_unknown or settling or startup_blocked):
             self.detect_manual(now)
         if self.manual_until and self.manual_until <= now:
             self.manual_until = None
         wall = self.hass.states.get(WALL_HEATER_ENTITY) if self.config.get("room_id", "wohnzimmer") == "wohnzimmer" else None
         wall_idle = not wall or (wall.state == "off" and (now-wall.last_changed).total_seconds() >= 300)
-        learn_ok = wall_idle and not startup_blocked and temp is not None and not temperature_info["learning_paused"] and outside is not None and not window_open and not window_unknown and healthy_devices and self.manual_until is None and p is not None and r is not None
+        learn_ok = (wall_idle and not startup_blocked and not settling and temp is not None
+                    and not temperature_info["learning_paused"] and outside is not None
+                    and not window_blocked and not window_unknown and healthy_devices
+                    and self.manual_until is None and p is not None and r is not None)
         if learn_ok:
             if self.previous:
                 before = self.previous
@@ -621,7 +670,7 @@ class HeatingCoordinator(DataUpdateCoordinator):
         # last_changed tracks the HVAC mode, not changing temperature/power attributes.
         # Restarting HA conservatively starts a fresh protection interval.
         pump_since = pump_state.last_changed.timestamp() if pump_state else now.timestamp()
-        can_trial = pump_on and self.mode == "Automatik" and not (startup_blocked or window_open or window_unknown or self.manual_until)
+        can_trial = pump_on and self.mode == "Automatik" and not (startup_blocked or settling or window_blocked or window_unknown or self.manual_until)
         tesla_charging = (self.config.get("room_id", "wohnzimmer") == "wohnzimmer"
                           and bool(self.config.get("radiators"))
                           and tesla_is_charging(self.hass, now.timestamp()))
@@ -634,7 +683,7 @@ class HeatingCoordinator(DataUpdateCoordinator):
         follow_me = None
         use_follow_me = self.config.get("midea_follow_me") != "off"
         if (use_follow_me and row and row["heat_pump"] and pump_on and self.mode == "Automatik"
-                and not (startup_blocked or window_open or window_unknown or self.manual_until)):
+                and not (startup_blocked or settling or window_blocked or window_unknown or self.manual_until)):
             follow_me = await self.send_midea_room_temperature(now, temp)
         midea_offset = self.midea_temperature_offset(now, temp) if use_follow_me and follow_me is None else None
         if follow_me is not None:
@@ -650,9 +699,20 @@ class HeatingCoordinator(DataUpdateCoordinator):
         reason = row["reason"] if row else "Keine belastbare Raumtemperatur; automatische Steuerung pausiert"
         if window_unknown:
             status, reason = "Türstatus unbekannt", "Automatische Steuerung pausiert; Türkontakt prüfen"
-        elif window_open:
-            status = "Terrassentür offen" if window_pause else "Tür offen – Verzögerung"
-            reason = "Heizpause; Neustart nach Schließen der Tür" if window_pause else "Warte auf konfigurierte Türverzögerung"
+        elif window_blocked:
+            if not window_open:
+                status, reason = "Kontakt geschlossen", "Warte auf die Freigabe durch VTherm"
+            else:
+                status = ("Terrassentür offen" if self.config.get("room_id") == "wohnzimmer"
+                          else "Fenster/Tür offen") if window_pause else "Tür offen – Verzögerung"
+                if control.bypassed:
+                    status, reason = "Fenster/Tür offen", "Fenster-Bypass in VTherm aktiv"
+                elif local_pause:
+                    reason = "Heizpause für Geräte ohne passende VTherm-Fenstererkennung"
+                elif control.paused:
+                    reason = "VTherm hat die Heizung pausiert"
+                else:
+                    reason = "Warte auf die Fenstererkennung von VTherm" if control.managed else "Warte auf die Kontaktverzögerung"
         elif self.manual_until:
             trigger = self.manual_trigger
             details = f"{trigger['entity_id']} · {' · '.join(trigger['changes'])}" if trigger else "Geräteabweichung erkannt"
@@ -663,9 +723,11 @@ class HeatingCoordinator(DataUpdateCoordinator):
             status, reason = "Startphase · Geräte bleiben unverändert", "Warte auf HA und 30 Sekunden gültige Eingangsdaten; vorhandene Heizmodi, Sollwerte und Lüfter werden übernommen. Danach normale Regelung."
         if not startup_blocked and (self.mode == "Automatik" or self.mode == "Aus"):
             try:
-                if self.mode == "Aus" or temp is None or window_pause or window_unknown:
+                if self.mode == "Aus" or temp is None or window_unknown:
                     await self.stop_both()
-                elif not window_open and self.manual_until is None and row:
+                elif local_pause:
+                    await self.stop_both(control.local)
+                elif not window_blocked and not settling and self.manual_until is None and row:
                     # Remove radiator demand before handing over to the heat pump.
                     manual_radiator = bool(self.override and self.override.get("source") and row["sources"] in ("both", "radiators"))
                     radiator_thermostats_enabled = (
@@ -685,7 +747,7 @@ class HeatingCoordinator(DataUpdateCoordinator):
                 try:
                     await self.wall_heater.update(
                         self.hass, now.timestamp(), strommanager_surplus(self.hass, now.timestamp(), None),
-                        bool(row and temp is not None and temp < row["target"] and not window_open),
+                        bool(row and temp is not None and temp < row["target"] and not window_blocked),
                         safety_stop and self.mode in ("Automatik", "Aus"),
                         self.mode == "Automatik" and self.manual_until is None,
                     )
@@ -701,6 +763,9 @@ class HeatingCoordinator(DataUpdateCoordinator):
                 "entry_id": self.entry.entry_id,
                 "temperature_info": temperature_info, "outdoor": outside, "target": row["target"] if row else None,
                 "window_open": window_open, "window_unknown": window_unknown,
+                "window_closing": bool(control.paused and not window_open and not window_unknown),
+                "window_control": ("mixed" if control.local else "vtherm") if control.managed else (
+                    "local" if self.config.get("window_sensor") else "none"),
                 "last_manual_trigger": self.manual_trigger,
                 "manual_until": self.manual_until.isoformat() if self.manual_until else None,
                 "tesla_charging":tesla_charging,"pv_preference":pv_status,"plan": plan, "history": self.history, "model": self.model.dump(),
@@ -709,6 +774,6 @@ class HeatingCoordinator(DataUpdateCoordinator):
                 "history_source": self.history_source,
                 "plan_note": ("Solange Tesla lädt: nur Heizkörper. Ladeende unbekannt; nach Ladeende wird der Plan automatisch mit der konfigurierten Wärmequelle neu berechnet. " if tesla_charging else "") + "Normalbetrieb bei geschlossener Tür; manuelle Eingriffe und Störungen nicht vorhersehbar. Keine Verbrauchsprognose."}
         self.async_set_updated_data(data)
-        if manual_applied or now.timestamp() - self.last_save >= 900:
+        if manual_applied or self.manual_until != previous_pause or now.timestamp() - self.last_save >= 900:
             await self.async_save()
             self.last_save = now.timestamp()
